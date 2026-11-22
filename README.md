@@ -4,7 +4,7 @@ A [Millennium](https://steambrew.app) plugin for the Steam client that shows **w
 
 Steam's library page for a shared game only says *"From your Steam Family library"*. This plugin adds the owner next to it, using Steam's own avatar-and-name component:
 
-> From your Steam Family library · Owned by 🟦 **Name**
+![Library page showing "From your Steam Family library · Owned by" with the owner's avatar and name](screenshot.png)
 
 - If several family members own the game, all of them are listed.
 - Click an owner to open their Steam profile.
