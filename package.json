@@ -1,0 +1,20 @@
+{
+  "name": "family-owner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Millennium plugin: shows which Steam Family member owns a shared game on its library page.",
+  "license": "MIT",
+  "scripts": {
+    "build": "millennium-ttc --build prod",
+    "dev": "millennium-ttc --build dev --watch",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@steambrew/client": "^5.8.5",
+    "@steambrew/ttc": "^3.3.7",
+    "@types/react": "^19.1.1",
+    "@types/react-dom": "^19.1.1",
+    "tslib": "^2.9.1",
+    "typescript": "^5.9.3"
+  }
+}
