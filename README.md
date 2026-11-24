@@ -6,7 +6,7 @@ Steam's library page for a shared game only says *"From your Steam Family librar
 
 ![Library page showing "From your Steam Family library · Owned by" with the owner's avatar and name](screenshot.png)
 
-- If several family members own the game, all of them are listed.
+- If several family members own the game, all of them are listed. The owner of your preferred copy comes first, marked with Steam's yellow star (the same one as in *Change Preferred Copy*).
 - Click an owner to open their Steam profile.
 - Games you own yourself are left unchanged.
 

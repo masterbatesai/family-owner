@@ -1,4 +1,4 @@
-import { Focusable, findClassModule, findModuleExport } from '@steambrew/client';
+import { Focusable, IconsModule, findClassModule, findModuleExport } from '@steambrew/client';
 import { Fragment, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
@@ -9,6 +9,8 @@ import { createRoot, type Root } from 'react-dom/client';
  * saying whose copy it is. This plugin appends "· Owned by <owner>" to that row,
  * rendering each owner with Steam's own avatar-and-name component (the same one
  * Steam uses for a preferred lender). Clicking an owner opens their profile.
+ * When family members own copies with different DLC, the owner of the preferred
+ * copy is listed first and marked with Steam's star, as in "Change Preferred Copy".
  *
  * Owners come from SteamClient.FamilySharing.GetAvailableLenders(appid), which is
  * what Steam's own library hover uses, with the app overview's owner_account_id
@@ -19,10 +21,13 @@ declare const SteamClient: any;
 declare const g_PopupManager: any;
 declare const MainWindowBrowserManager: any;
 declare const appStore: any;
+declare const LocalizationManager: any;
 
 const STEAMID64_BASE = 76561197960265728n;
 const ATTR = 'data-family-owner';
-const CACHE_MS = 10 * 60 * 1000;
+// GetAvailableLenders is a cheap local call; keep the cache short so a changed
+// preferred copy shows up almost immediately.
+const CACHE_MS = 5 * 1000;
 
 const log = (...args: unknown[]) => console.log('%c Family Owner ', 'background:#1a9fff;color:#fff;border-radius:3px', ...args);
 
@@ -39,6 +44,16 @@ function safeFind<T>(fn: () => T): T | undefined {
 
 // CSS module of the app details page that owns the "From your Steam Family library" row.
 const detailsClasses: any = safeFind(() => findClassModule((m) => m.SharedLibrary && m.AvatarAndPersona)) ?? {};
+
+// CSS module of Steam's "Change Preferred Copy" dialog, for its star styling.
+const lenderClasses: any = safeFind(() => findClassModule((m) => m.AvailableLenderRow && m.PreferredCopy)) ?? {};
+
+const StarIcon: ComponentType<any> | undefined = safeFind(() => (IconsModule as any)?.Star);
+
+function localize(token: string, fallback: string): string {
+	const text = safeFind(() => LocalizationManager.LocalizeString(token));
+	return typeof text === 'string' && text && text !== token ? text : fallback;
+}
 
 // Steam's friend-state store: GetFriendState(accountid), currentUserSteamID.
 const friendStore: any = safeFind(() =>
@@ -105,34 +120,39 @@ function openProfile(accountid: number) {
 
 // ---- owner lookup, cached per app ---------------------------------------------------
 
-type CacheEntry = { at: number; owners?: number[]; pending?: Promise<void> };
+type OwnerInfo = { id: number; preferred: boolean };
+type CacheEntry = { at: number; owners?: OwnerInfo[]; pending?: Promise<void> };
 const ownerCache = new Map<number, CacheEntry>();
 
-async function fetchOwners(appid: number): Promise<number[]> {
-	const ids = new Set<number>();
+async function fetchOwners(appid: number): Promise<OwnerInfo[]> {
+	const owners = new Map<number, OwnerInfo>();
 
 	try {
 		const lenders = await SteamClient?.FamilySharing?.GetAvailableLenders?.(appid);
 		for (const lender of lenders ?? []) {
 			const id = toAccountId(lender?.steamid);
-			if (id) ids.add(id);
+			if (id) owners.set(id, { id, preferred: !!lender?.bPreferred });
 		}
 	} catch (e) {
 		log(`GetAvailableLenders(${appid}) failed`, e);
 	}
 
-	if (ids.size === 0) {
+	if (owners.size === 0) {
 		const owner = safeFind(() => appStore?.GetAppOverviewByAppID?.(appid)?.owner_account_id);
-		if (owner) ids.add(owner);
+		if (owner) owners.set(owner, { id: owner, preferred: false });
 	}
 
 	const self = selfAccountId();
-	if (self) ids.delete(self);
-	return [...ids];
+	if (self) owners.delete(self);
+
+	const list = [...owners.values()];
+	// A star only means something when there's a choice between copies.
+	if (list.length < 2) list.forEach((o) => (o.preferred = false));
+	return list.sort((a, b) => Number(b.preferred) - Number(a.preferred));
 }
 
 /** Returns cached owners, or undefined while a lookup is running (onReady fires when done). */
-function getOwners(appid: number, onReady: () => void): number[] | undefined {
+function getOwners(appid: number, onReady: () => void): OwnerInfo[] | undefined {
 	let entry = ownerCache.get(appid);
 	if (entry?.owners && Date.now() - entry.at < CACHE_MS) return entry.owners;
 	if (entry?.pending) return entry.owners;
@@ -154,33 +174,47 @@ function getOwners(appid: number, onReady: () => void): number[] | undefined {
 
 // ---- UI -----------------------------------------------------------------------------
 
-function Owner({ accountid }: { accountid: number }) {
-	const friend = safeFind(() => friendStore?.GetFriendState(accountid));
+function PreferredStar() {
+	const label = localize('#FamilyGroup_PreferredCopy', 'Preferred copy');
 	return (
-		<Focusable
-			style={{ cursor: 'pointer' }}
-			title="Open Steam profile"
-			onActivate={() => openProfile(accountid)}
-			// The persona component opens a chat on double-click; keep clicks meaning "profile".
-			onDoubleClickCapture={(e: any) => e.stopPropagation()}
-		>
-			{PersonaComponent && friend ? (
-				<PersonaComponent className={detailsClasses.AvatarAndPersona} friend={friend} appid={0} bHideRichPresence={true} />
-			) : (
-				<span style={{ color: '#ffffff', fontWeight: 600 }}>{displayName(accountid)}</span>
-			)}
-		</Focusable>
+		<span title={label} aria-label={label} className={lenderClasses.PreferredCopy} style={{ display: 'inline-flex', alignItems: 'center' }}>
+			<span className={lenderClasses.Icon} style={{ display: 'inline-flex', width: 18, height: 18, color: '#ffc82c' }}>
+				{StarIcon ? <StarIcon /> : '★'}
+			</span>
+		</span>
 	);
 }
 
-function OwnerList({ owners }: { owners: number[] }) {
+function Owner({ owner }: { owner: OwnerInfo }) {
+	const friend = safeFind(() => friendStore?.GetFriendState(owner.id));
+	return (
+		<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+			{owner.preferred && <PreferredStar />}
+			<Focusable
+				style={{ cursor: 'pointer' }}
+				title="Open Steam profile"
+				onActivate={() => openProfile(owner.id)}
+				// The persona component opens a chat on double-click; keep clicks meaning "profile".
+				onDoubleClickCapture={(e: any) => e.stopPropagation()}
+			>
+				{PersonaComponent && friend ? (
+					<PersonaComponent className={detailsClasses.AvatarAndPersona} friend={friend} appid={0} bHideRichPresence={true} />
+				) : (
+					<span style={{ color: '#ffffff', fontWeight: 600 }}>{displayName(owner.id)}</span>
+				)}
+			</Focusable>
+		</span>
+	);
+}
+
+function OwnerList({ owners }: { owners: OwnerInfo[] }) {
 	return (
 		<>
 			<span>· Owned by</span>
-			{owners.map((id, i) => (
-				<Fragment key={id}>
+			{owners.map((owner, i) => (
+				<Fragment key={owner.id}>
 					{i > 0 && <span>,</span>}
-					<Owner accountid={id} />
+					<Owner owner={owner} />
 				</Fragment>
 			))}
 		</>
@@ -220,7 +254,7 @@ function update(doc: Document, reschedule: () => void) {
 			continue;
 		}
 
-		const key = `${appid}:${owners.join(',')}`;
+		const key = `${appid}:${owners.map((o) => `${o.id}${o.preferred ? '*' : ''}`).join(',')}`;
 		if (label?.dataset.key === key) continue;
 
 		if (!label) {
@@ -268,7 +302,13 @@ async function waitFor<T>(get: () => T | undefined, intervalMs = 100): Promise<T
 }
 
 export default async function PluginMain() {
-	log('loading', { row: !!detailsClasses.SharedLibrary, friendStore: !!friendStore, persona: !!PersonaComponent });
+	log('loading', {
+		row: !!detailsClasses.SharedLibrary,
+		friendStore: !!friendStore,
+		persona: !!PersonaComponent,
+		star: !!StarIcon,
+		lenderClasses: !!lenderClasses.PreferredCopy,
+	});
 	const popups = await waitFor(() => (typeof g_PopupManager !== 'undefined' ? g_PopupManager : undefined));
 
 	hookWindow(safeFind(() => popups.GetExistingPopup('SP Desktop_uid0')?.window));
