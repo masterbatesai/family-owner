@@ -1,6 +1,6 @@
 {
   "name": "family-owner",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Millennium plugin: shows which Steam Family member owns a shared game on its library page.",
   "license": "MIT",
